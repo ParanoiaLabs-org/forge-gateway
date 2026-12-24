@@ -160,7 +160,8 @@ runs the same suite inside the Nix sandbox against current Forgejo and
 Forgejo LTS, and boots a NixOS VM with the module.
 
 There is no `flake.lock` in the repository: it was written on a machine that
-cannot reach GitHub. `nix flake lock` creates one.
+cannot reach GitHub. `nix flake lock` creates one. The VM check takes about
+seven minutes without hardware virtualisation and far less with it.
 
 ## What was tested, and what was not
 
@@ -179,15 +180,24 @@ Tested, on 2026-12-24, with Forgejo 17.0.3 and Forgejo LTS 15.0.13, git
 - Bundle push (full, incremental, overwrite rule, pull request) and bundle
   pull (full, incremental), with SHA-1 and SHA-256 repositories.
 - All MCP tools over raw JSON-RPC, including a chunked upload and a chunked
-  download.
+  download. The official MCP client SDK (TypeScript, 1.32.3) connects with
+  both the header and the secret-in-URL form, lists the tools and calls
+  `whoami` and `mint_link`.
 - Link scoping, expiry, revocation, persistence across a restart.
-- The package builds with Nix; the module evaluates.
+- The package builds with Nix, and the end-to-end suite passes inside the
+  Nix build sandbox.
+- The NixOS module, in a VM with Forgejo LTS: the bot account and token are
+  created, the confined unit starts, a clone and push go through a minted
+  link, `fj` works, links survive a restart, the admin revokes one.
 
 Not tested:
 
-- Any real MCP client. The tools were driven with hand-written JSON-RPC.
+- Claude's own connector, or any other agent product, as the MCP client.
   Whether Claude's custom connectors accept the secret-in-URL form is
-  unchecked.
+  unchecked, and so is how large a tool argument they pass; bundle uploads
+  are chunked for that reason.
+- `flake.lock` and fetching nixpkgs from GitHub: the flake was evaluated and
+  built here with nixpkgs supplied from the NixOS channel tarball.
 - A reverse proxy in front, and anything over the public internet.
 - Forgejo with branch protection, with Actions, or on a database other than
   sqlite.
