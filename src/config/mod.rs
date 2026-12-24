@@ -5,6 +5,6 @@ pub mod load;
 pub mod schema;
 pub mod settings;
 
-pub use load::load;
+pub use load::{load, resolve};
 pub use schema::{AgentConfig, Config, Limits};
 pub use settings::{Agent, Settings};
