@@ -90,6 +90,12 @@ async fn credential_form_on_root_paths() {
     let (status, _) = fx.http_json("GET", &url, &[("authorization", &as_agent)], None).await;
     assert_eq!(status, 403);
 
+    // An owner literally named "c" is not mistaken for the path form: the
+    // request is routed as a repository and refused on scope, not as a bad link.
+    let (status, body) = fx.http("GET", &format!("{}/c/thing.git/info/refs?service=git-upload-pack", fx.gw_url), &[("authorization", &as_token)], Vec::new()).await;
+    assert_eq!(status, 403);
+    assert!(String::from_utf8_lossy(&body).contains("does not cover"));
+
     // Nor is the bot's or the owner's real Forgejo token.
     let as_owner = format!("token {}", fx.owner_token);
     let (status, _) = fx.http_json("GET", &url, &[("authorization", &as_owner)], None).await;

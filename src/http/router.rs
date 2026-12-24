@@ -32,12 +32,16 @@ pub async fn route(app: Arc<App>, request: Request) -> Response {
         return agentapi::handle_admin(&app, request, rest).await;
     }
 
+    // Path form. Only a segment shaped like a link token counts, so a Forgejo
+    // owner who happens to be called "c" is still reachable below.
     if let Some(after) = trimmed.strip_prefix("c/") {
         let (token, rest) = after.split_once('/').unwrap_or((after, ""));
-        let Some(caller) = app.link_caller(token) else {
-            return respond::bad_link();
-        };
-        return link_route(&app, caller, request, rest).await;
+        if token.starts_with(crate::state::secret::LINK_PREFIX) {
+            let Some(caller) = app.link_caller(token) else {
+                return respond::bad_link();
+            };
+            return link_route(&app, caller, request, rest).await;
+        }
     }
 
     // Credential form. Without a credential, challenge: git waits for that
