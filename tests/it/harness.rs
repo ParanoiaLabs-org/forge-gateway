@@ -184,14 +184,57 @@ impl Fixture {
         panic!("forgejo did not come up; see {}", self.dir.join("forgejo.log").display());
     }
 
-    /// Create a private repo owned by OWNER with one commit, and give the bot write access.
+    /// Forgejo's git hooks start with `#!/usr/bin/env bash`. A Nix build
+    /// sandbox has no `/usr/bin/env`, so there the hooks get an absolute
+    /// bash path instead. Anywhere else this does nothing. Newer Forgejo
+    /// keeps one shared hooks directory, older ones a set per repository;
+    /// both places are covered.
+    fn fix_hook_shebangs(&self) {
+        if Path::new("/usr/bin/env").exists() {
+            return;
+        }
+        let bash = std::env::var_os("PATH")
+            .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join("bash")).find(|p| p.exists()))
+            .expect("bash on PATH");
+        let mut pending = vec![self.dir.join("forgejo/data/home/hooks"), self.dir.join("forgejo/repos")];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n != "objects" && n != "refs") {
+                        pending.push(path);
+                    }
+                } else if path.components().any(|c| c.as_os_str().to_string_lossy().starts_with("hooks") || c.as_os_str().to_string_lossy().ends_with(".d")) {
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        if let Some(rest) = text.strip_prefix("#!/usr/bin/env bash") {
+                            std::fs::write(&path, format!("#!{}{rest}", bash.display())).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Create a private repo owned by OWNER with one commit on `main`, and
+    /// give the bot write access. The first commit is pushed by the owner
+    /// straight to Forgejo, so the repo starts the same way on every
+    /// Forgejo version.
     pub async fn create_repo(&self, name: &str, object_format: Option<&str>) {
-        let mut body = json!({ "name": name, "auto_init": true, "default_branch": "main", "private": true });
+        let mut body = json!({ "name": name, "auto_init": false, "default_branch": "main", "private": true });
         if let Some(fmt) = object_format {
             body["object_format_name"] = json!(fmt);
         }
         let (status, reply) = self.forgejo("POST", "/user/repos", Some(body)).await;
         assert_eq!(status, 201, "creating repo: {reply}");
+        self.fix_hook_shebangs();
+
+        let seed = self.scratch(&format!("seed-{name}"));
+        let format_arg = format!("--object-format={}", object_format.unwrap_or("sha1"));
+        self.git_ok(&seed, &["init", "-q", "-b", "main", &format_arg, "."]).await;
+        self.commit(&seed, "README.md", &format!("# {name}\n")).await;
+        self.git_ok(&seed, &["push", "-q", &self.direct_repo(name), "main"]).await;
+
         let (status, _) = self
             .forgejo("PUT", &format!("/repos/{OWNER}/{name}/collaborators/{BOT}"), Some(json!({ "permission": "write" })))
             .await;
